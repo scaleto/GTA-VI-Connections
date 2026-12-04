@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Box,
+  Focus,
   GitBranch,
   GitCommitHorizontal,
   Sparkles,
@@ -32,6 +33,7 @@ interface InspectorPanelProps {
   highlight: HighlightResult;
   simulation: SimulationOutcome | null;
   onSelect: (sel: SelectionState) => void;
+  onFocusSelected: () => void;
   onClose: () => void;
 }
 
@@ -41,11 +43,76 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   highlight,
   simulation,
   onSelect,
+  onFocusSelected,
   onClose,
 }) => {
+  const [expanded, setExpanded] = useState(false);
+  const touchStartYRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [selection?.kind, selection?.id]);
+
   if (!selection) return null;
 
   const t = UI_TEXT[lang];
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartYRef.current = e.touches[0]?.clientY ?? null;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const startY = touchStartYRef.current;
+    touchStartYRef.current = null;
+    if (startY === null) return;
+    const endY = e.changedTouches[0]?.clientY ?? startY;
+    const dy = endY - startY;
+    if (dy < -32) {
+      setExpanded(true);
+    } else if (dy > 38) {
+      if (expanded) {
+        setExpanded(false);
+      } else {
+        onClose();
+      }
+    }
+  };
+
+  const renderSheetHandle = () => (
+    <button
+      type="button"
+      className="sheet-handle-btn"
+      aria-label={expanded ? t.collapseSheetAria : t.expandSheetAria}
+      aria-expanded={expanded}
+      onClick={() => setExpanded((v) => !v)}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
+      <span className="sheet-handle-bar" aria-hidden="true" />
+    </button>
+  );
+
+  const renderHeaderActions = () => (
+    <div className="inspector-header-actions">
+      <button
+        type="button"
+        className="close-icon-btn focus-icon-btn"
+        aria-label={t.focusIn3dAria}
+        title={t.focusIn3dAria}
+        onClick={onFocusSelected}
+      >
+        <Focus size={15} />
+      </button>
+      <button
+        type="button"
+        className="close-icon-btn"
+        aria-label={t.closePanelAria}
+        onClick={onClose}
+      >
+        <X size={15} />
+      </button>
+    </div>
+  );
 
   const renderTrajectoryFooter = () => (
     <>
@@ -156,10 +223,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
     return (
       <aside
-        className="inspector-drawer vice-glass"
+        className={`inspector-drawer vice-glass ${expanded ? 'is-expanded' : ''}`}
         style={{ borderTopColor: meta.color }}
       >
-        <div className="inspector-header">
+        {renderSheetHandle()}
+        <div
+          className="inspector-header"
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+        >
           <div>
             <span
               className="badge-pill"
@@ -182,14 +254,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {t.inspectorActiveChapters}: {loc(rel.chapters, lang)}
             </div>
           </div>
-          <button
-            type="button"
-            className="close-icon-btn"
-            aria-label={t.closePanelAria}
-            onClick={onClose}
-          >
-            <X size={15} />
-          </button>
+          {renderHeaderActions()}
         </div>
 
         <div className="inspector-body">
@@ -261,10 +326,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
     return (
       <aside
-        className="inspector-drawer vice-glass"
+        className={`inspector-drawer vice-glass ${expanded ? 'is-expanded' : ''}`}
         style={{ borderTopColor: fac.color }}
       >
-        <div className="inspector-header">
+        {renderSheetHandle()}
+        <div
+          className="inspector-header"
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+        >
           <div>
             <span
               className="badge-pill"
@@ -291,14 +361,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {loc(char.chapters, lang)}
             </div>
           </div>
-          <button
-            type="button"
-            className="close-icon-btn"
-            aria-label={t.closePanelAria}
-            onClick={onClose}
-          >
-            <X size={15} />
-          </button>
+          {renderHeaderActions()}
         </div>
 
         <div className="inspector-body">
@@ -414,10 +477,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
     return (
       <aside
-        className="inspector-drawer vice-glass"
+        className={`inspector-drawer vice-glass ${expanded ? 'is-expanded' : ''}`}
         style={{ borderTopColor: catMeta.color }}
       >
-        <div className="inspector-header">
+        {renderSheetHandle()}
+        <div
+          className="inspector-header"
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+        >
           <div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               <span
@@ -458,14 +526,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {t.inspectorProtagonist}: {loc(sm.protagonist, lang)}
             </div>
           </div>
-          <button
-            type="button"
-            className="close-icon-btn"
-            aria-label={t.closePanelAria}
-            onClick={onClose}
-          >
-            <X size={15} />
-          </button>
+          {renderHeaderActions()}
         </div>
 
         <div className="inspector-body">
@@ -583,10 +644,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   return (
     <aside
-      className="inspector-drawer vice-glass"
+      className={`inspector-drawer vice-glass ${expanded ? 'is-expanded' : ''}`}
       style={{ borderTopColor: node.color }}
     >
-      <div className="inspector-header">
+      {renderSheetHandle()}
+      <div
+        className="inspector-header"
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+      >
         <div>
           <span
             className="badge-pill"
@@ -609,14 +675,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             {loc(node.subtitle, lang)}
           </div>
         </div>
-        <button
-          type="button"
-          className="close-icon-btn"
-          aria-label={t.closePanelAria}
-          onClick={onClose}
-        >
-          <X size={15} />
-        </button>
+        {renderHeaderActions()}
       </div>
 
       <div className="inspector-body">

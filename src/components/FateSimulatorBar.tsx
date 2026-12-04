@@ -12,6 +12,7 @@ interface FateSimulatorBarProps {
   qualityMode: QualityMode;
   onCycleQualityMode: () => void;
   stats: SceneStats;
+  hiddenOnMobile?: boolean;
 }
 
 export const FateSimulatorBar: React.FC<FateSimulatorBarProps> = ({
@@ -22,13 +23,16 @@ export const FateSimulatorBar: React.FC<FateSimulatorBarProps> = ({
   qualityMode,
   onCycleQualityMode,
   stats,
+  hiddenOnMobile = false,
 }) => {
   const [tab, setTab] = useState<'legend' | 'simulator'>('legend');
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth <= 768
+  );
   const t = UI_TEXT[lang];
 
   return (
-    <div className="bottom-dock">
+    <div className={`bottom-dock ${hiddenOnMobile ? 'is-hidden-mobile' : ''}`}>
       <div className="dock-panel vice-glass">
         <div className="dock-tabs">
           <div style={{ display: 'flex', gap: 4 }}>
@@ -161,6 +165,7 @@ export const FateSimulatorBar: React.FC<FateSimulatorBarProps> = ({
                 <span>{t.legendFuture}</span>
               </div>
             </div>
+            <div className="mobile-touch-hint">{t.touchHint}</div>
           </div>
         )}
 

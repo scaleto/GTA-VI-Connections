@@ -34,6 +34,26 @@ export interface SceneStats {
   bloomActive: boolean;
 }
 
+interface LabelCandidate {
+  kind: 'character' | 'relationship' | 'story' | 'sideMission';
+  id: string;
+  entry: LabelEntry;
+  x: number;
+  y: number;
+  priority: number;
+  width: number;
+  height: number;
+}
+
+interface VisibleLabelBox {
+  kind: 'character' | 'relationship' | 'story' | 'sideMission';
+  id: string;
+  l: number;
+  r: number;
+  t: number;
+  b: number;
+}
+
 interface LabelEntry {
   el: HTMLDivElement;
   estWidth: number;
@@ -179,11 +199,16 @@ export class UniverseScene {
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2(-99, -99);
   private pointerScreen = { x: 0, y: 0 };
-  private pointerDownPos = { x: 0, y: 0 };
+  private activePointers = new Map<
+    number,
+    { x: number; y: number; time: number; pointerType: string }
+  >();
+  private multiTouchGesture = false;
   private hoveredKey: string | null = null;
   private hoverDirty = false;
   private lastHoverCheckMs = 0;
   private isOrbitDragging = false;
+  private visibleLabelBoxes: VisibleLabelBox[] = [];
 
   private viewportWidth = 1280;
   private viewportHeight = 720;
@@ -244,8 +269,14 @@ export class UniverseScene {
     this.viewportWidth = width;
     this.viewportHeight = height;
 
-    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 600);
-    this.camera.position.set(22, 26, 134);
+    const initialPose = this.getPresetPose('overview');
+    this.camera = new THREE.PerspectiveCamera(
+      this.isPortrait() ? 58 : 48,
+      width / height,
+      0.2,
+      600
+    );
+    this.camera.position.set(...initialPose.pos);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
@@ -277,9 +308,14 @@ export class UniverseScene {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
-    this.controls.minDistance = 8;
-    this.controls.maxDistance = 220;
-    this.controls.target.set(22, 0, 0);
+    this.controls.minDistance = 6;
+    this.controls.maxDistance = 300;
+    this.controls.rotateSpeed = this.isMobileLayout() ? 0.72 : 1.0;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+    this.controls.target.set(...initialPose.target);
     this.controls.addEventListener('start', () => {
       this.isOrbitDragging = true;
       this.cameraAnim = null;
@@ -310,6 +346,40 @@ export class UniverseScene {
 
     this.bindEvents();
     this.startLoop();
+  }
+
+  private isMobileLayout(): boolean {
+    return this.viewportWidth <= 768;
+  }
+
+  private isPortrait(): boolean {
+    return this.viewportHeight > this.viewportWidth;
+  }
+
+  private getPresetPose(preset: CameraPreset): {
+    pos: [number, number, number];
+    target: [number, number, number];
+  } {
+    const portrait = this.isPortrait();
+    if (preset === 'overview') {
+      return portrait
+        ? { pos: [22, 22, 188], target: [22, 0, 0] }
+        : { pos: [22, 26, 134], target: [22, 0, 0] };
+    }
+    const base: Record<
+      Exclude<CameraPreset, 'overview'>,
+      { pos: [number, number, number]; target: [number, number, number] }
+    > = {
+      prologue: { pos: [-40, 14, 42], target: [-42, 4, 0] },
+      vicecity: { pos: [10, 14, 46], target: [10, 0, 0] },
+      endings: { pos: [82, 8, 68], target: [84, 0, 0] },
+    };
+    const p = base[preset];
+    if (!portrait) return p;
+    return {
+      pos: [p.pos[0], p.pos[1], p.pos[2] * 1.28],
+      target: p.target,
+    };
   }
 
   private updateCachedViewport(): void {
@@ -516,7 +586,7 @@ export class UniverseScene {
       }
 
       const hitMesh = new THREE.Mesh(hitSphereGeo, invisibleHitMat);
-      hitMesh.scale.setScalar(char.starRadius * 1.9);
+      hitMesh.scale.setScalar(char.starRadius * 2.3);
       hitMesh.userData = { kind: 'character', id: char.id };
       group.add(hitMesh);
 
@@ -548,7 +618,7 @@ export class UniverseScene {
 
     const boxGeo = new THREE.BoxGeometry(0.95, 0.95, 0.95);
     const edgesGeo = new THREE.EdgesGeometry(boxGeo);
-    const hitBoxGeo = new THREE.BoxGeometry(1.9, 1.9, 1.9);
+    const hitBoxGeo = new THREE.BoxGeometry(2.35, 2.35, 2.35);
     const invisibleHitMat = new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
@@ -725,7 +795,7 @@ export class UniverseScene {
       }
 
       const hitMesh = new THREE.Mesh(hitSphereGeo, invisibleHitMat);
-      hitMesh.scale.setScalar(radius * 2.1);
+      hitMesh.scale.setScalar(radius * 2.4);
       hitMesh.userData = { kind: 'story', id: node.id };
       group.add(hitMesh);
 
@@ -873,7 +943,7 @@ export class UniverseScene {
       group.add(ring);
 
       const hitMesh = new THREE.Mesh(hitSphereGeo, invisibleHitMat);
-      hitMesh.scale.setScalar(sm.starRadius * 2.1);
+      hitMesh.scale.setScalar(sm.starRadius * 2.4);
       hitMesh.userData = { kind: 'sideMission', id: sm.id };
       group.add(hitMesh);
 
@@ -1050,6 +1120,8 @@ export class UniverseScene {
       }
     }
 
+    const cubeMobileScale = this.isMobileLayout() ? 1.2 : 1.0;
+
     for (const [id, vis] of this.relVisuals.entries()) {
       const isSelected =
         selection?.kind === 'relationship' && selection.id === id;
@@ -1065,7 +1137,7 @@ export class UniverseScene {
         vis.cubeMat.opacity = 1;
         vis.wireMat.color.copy(white);
         vis.wireMat.opacity = 1;
-        vis.cubeGroup.scale.setScalar(1.65);
+        vis.cubeGroup.scale.setScalar(1.65 * cubeMobileScale);
       } else if (isActive) {
         vis.tubeMat.color.copy(vis.baseColor);
         vis.tubeMat.opacity = hasSel ? 0.82 : 0.42;
@@ -1076,7 +1148,7 @@ export class UniverseScene {
         vis.cubeMat.opacity = 0.92;
         vis.wireMat.color.copy(white);
         vis.wireMat.opacity = 0.9;
-        vis.cubeGroup.scale.setScalar(hasSel ? 1.24 : 1.0);
+        vis.cubeGroup.scale.setScalar((hasSel ? 1.24 : 1.0) * cubeMobileScale);
       } else {
         vis.tubeMat.color.copy(vis.baseColor);
         vis.tubeMat.opacity = 0.08;
@@ -1086,7 +1158,7 @@ export class UniverseScene {
         vis.cubeMat.emissiveIntensity = 0.1;
         vis.cubeMat.opacity = 0.16;
         vis.wireMat.opacity = 0.14;
-        vis.cubeGroup.scale.setScalar(0.75);
+        vis.cubeGroup.scale.setScalar(0.75 * cubeMobileScale);
       }
     }
 
@@ -1219,16 +1291,7 @@ export class UniverseScene {
   }
 
   public focusCameraPreset(preset: CameraPreset): void {
-    const presets: Record<
-      CameraPreset,
-      { pos: [number, number, number]; target: [number, number, number] }
-    > = {
-      overview: { pos: [22, 26, 134], target: [22, 0, 0] },
-      prologue: { pos: [-40, 14, 42], target: [-42, 4, 0] },
-      vicecity: { pos: [10, 14, 46], target: [10, 0, 0] },
-      endings: { pos: [82, 8, 68], target: [84, 0, 0] },
-    };
-    const p = presets[preset];
+    const p = this.getPresetPose(preset);
     this.flyTo(new THREE.Vector3(...p.pos), new THREE.Vector3(...p.target));
   }
 
@@ -1264,6 +1327,12 @@ export class UniverseScene {
     }
 
     if (!center) return;
+    if (this.isPortrait()) {
+      dist *= 1.22;
+    }
+    if (this.isMobileLayout()) {
+      center.y -= 3.0;
+    }
     const dir = new THREE.Vector3()
       .subVectors(this.camera.position, this.controls.target)
       .normalize();
@@ -1289,14 +1358,19 @@ export class UniverseScene {
     this.updateCachedViewport();
     const w = this.viewportWidth;
     const h = this.viewportHeight;
+    this.camera.fov = this.isPortrait() ? 58 : 48;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.controls.rotateSpeed = this.isMobileLayout() ? 0.72 : 1.0;
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
     this.bloomPass.setSize(
       Math.max(1, Math.floor(w * 0.5)),
       Math.max(1, Math.floor(h * 0.5))
     );
+    if (this.currentHighlight) {
+      this.applyHighlight(this.currentSelection, this.currentHighlight);
+    }
     this.labelsDirty = true;
   };
 
@@ -1304,6 +1378,7 @@ export class UniverseScene {
     const dom = this.renderer.domElement;
 
     const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
       this.pointerScreen.x = e.clientX;
       this.pointerScreen.y = e.clientY;
       this.pointerNdc.x =
@@ -1314,22 +1389,54 @@ export class UniverseScene {
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      this.pointerDownPos.x = e.clientX;
-      this.pointerDownPos.y = e.clientY;
+      if (e.pointerType === 'touch') {
+        this.updateCachedViewport();
+      }
+      this.activePointers.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        time: performance.now(),
+        pointerType: e.pointerType,
+      });
+      if (this.activePointers.size > 1) {
+        this.multiTouchGesture = true;
+      }
+    };
+
+    const onPointerCancel = (e: PointerEvent) => {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size === 0) {
+        this.multiTouchGesture = false;
+      }
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      const dx = e.clientX - this.pointerDownPos.x;
-      const dy = e.clientY - this.pointerDownPos.y;
-      if (Math.hypot(dx, dy) > 6) return;
+      const start = this.activePointers.get(e.pointerId);
+      this.activePointers.delete(e.pointerId);
 
-      this.pointerNdc.x =
-        ((e.clientX - this.canvasRect.left) / this.canvasRect.width) * 2 - 1;
-      this.pointerNdc.y =
-        -((e.clientY - this.canvasRect.top) / this.canvasRect.height) * 2 + 1;
+      if (this.multiTouchGesture) {
+        if (this.activePointers.size === 0) {
+          this.multiTouchGesture = false;
+        }
+        return;
+      }
+      if (this.activePointers.size > 0) return;
 
-      const hit = this.pickEntity();
+      const isTouch = e.pointerType === 'touch' || start?.pointerType === 'touch';
+      const dx = e.clientX - (start?.x ?? e.clientX);
+      const dy = e.clientY - (start?.y ?? e.clientY);
+      const elapsedMs = performance.now() - (start?.time ?? performance.now());
+      const maxMove = isTouch ? 18 : 6;
+      const maxTime = isTouch ? 450 : 600;
+      if (Math.hypot(dx, dy) > maxMove || elapsedMs > maxTime) return;
+
+      const hit = this.pickEntityAtScreen(e.clientX, e.clientY, isTouch);
       if (hit) {
+        this.spawnTapRipple(hit.screenX, hit.screenY, hit.color);
+        if (isTouch) {
+          this.hoveredKey = null;
+          this.callbacks.onHover(null);
+        }
         this.callbacks.onSelect({ kind: hit.kind, id: hit.id });
       }
     };
@@ -1352,19 +1459,286 @@ export class UniverseScene {
     dom.addEventListener('pointermove', onPointerMove, { passive: true });
     dom.addEventListener('pointerdown', onPointerDown, { passive: true });
     dom.addEventListener('pointerup', onPointerUp, { passive: true });
+    dom.addEventListener('pointercancel', onPointerCancel, { passive: true });
     window.addEventListener('resize', this.onResize, { passive: true });
+    window.visualViewport?.addEventListener('resize', this.onResize, {
+      passive: true,
+    });
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     this.cleanupListeners = () => {
       dom.removeEventListener('pointermove', onPointerMove);
       dom.removeEventListener('pointerdown', onPointerDown);
       dom.removeEventListener('pointerup', onPointerUp);
+      dom.removeEventListener('pointercancel', onPointerCancel);
       window.removeEventListener('resize', this.onResize);
+      window.visualViewport?.removeEventListener('resize', this.onResize);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }
 
   private cleanupListeners: () => void = () => {};
+
+  private spawnTapRipple(screenX: number, screenY: number, color: string): void {
+    const el = document.createElement('div');
+    el.className = 'tap-ripple';
+    el.style.left = `${screenX.toFixed(1)}px`;
+    el.style.top = `${screenY.toFixed(1)}px`;
+    el.style.setProperty('--ripple-color', color);
+    this.labelLayer.appendChild(el);
+    window.setTimeout(() => {
+      el.remove();
+    }, 420);
+  }
+
+  private getEntityColor(
+    kind: 'character' | 'relationship' | 'story' | 'sideMission',
+    id: string
+  ): string {
+    if (kind === 'character') {
+      const c = this.charVisuals.get(id);
+      return c ? `#${c.baseColor.getHexString()}` : '#00f0ff';
+    }
+    if (kind === 'relationship') {
+      const r = this.relVisuals.get(id);
+      return r ? `#${r.baseColor.getHexString()}` : '#ff2e97';
+    }
+    if (kind === 'story') {
+      const s = this.storyNodeVisuals.get(id);
+      return s ? `#${s.baseColor.getHexString()}` : '#ffb347';
+    }
+    const sm = this.sideMissionVisuals.get(id);
+    return sm ? `#${sm.baseColor.getHexString()}` : '#c77dff';
+  }
+
+  private getEntityWorldPos(
+    kind: 'character' | 'relationship' | 'story' | 'sideMission',
+    id: string
+  ): THREE.Vector3 | null {
+    if (kind === 'character') {
+      return this.charVisuals.get(id)?.group.position ?? null;
+    }
+    if (kind === 'relationship') {
+      return this.relVisuals.get(id)?.midpoint ?? null;
+    }
+    if (kind === 'story') {
+      return this.storyNodeVisuals.get(id)?.group.position ?? null;
+    }
+    return this.sideMissionVisuals.get(id)?.group.position ?? null;
+  }
+
+  private isEntityHighlighted(
+    kind: 'character' | 'relationship' | 'story' | 'sideMission',
+    id: string
+  ): boolean {
+    if (!this.currentHighlight?.hasSelection) return false;
+    if (kind === 'character') {
+      return this.currentHighlight.activeCharacterIds.has(id);
+    }
+    if (kind === 'relationship') {
+      return this.currentHighlight.activeRelationshipIds.has(id);
+    }
+    if (kind === 'story') {
+      return (
+        this.currentHighlight.pivotStoryNodeIds.has(id) ||
+        this.currentHighlight.pastStoryNodeIds.has(id) ||
+        this.currentHighlight.futureStoryNodeIds.has(id)
+      );
+    }
+    return this.currentHighlight.activeSideMissionIds.has(id);
+  }
+
+  private pickEntityAtScreen(
+    clientX: number,
+    clientY: number,
+    isTouch: boolean
+  ): {
+    kind: 'character' | 'relationship' | 'story' | 'sideMission';
+    id: string;
+    screenX: number;
+    screenY: number;
+    color: string;
+  } | null {
+    const localX = clientX - this.canvasRect.left;
+    const localY = clientY - this.canvasRect.top;
+    const cw = this.canvasRect.width || this.viewportWidth;
+    const ch = this.canvasRect.height || this.viewportHeight;
+
+    this.pointerNdc.x = (localX / cw) * 2 - 1;
+    this.pointerNdc.y = -(localY / ch) * 2 + 1;
+
+    const directHit = this.pickEntity();
+
+    interface ScreenCandidate {
+      kind: 'character' | 'relationship' | 'story' | 'sideMission';
+      id: string;
+      sx: number;
+      sy: number;
+      distPx: number;
+      camDist: number;
+      color: string;
+    }
+
+    const candidates: ScreenCandidate[] = [];
+    const proj = this.tempProj;
+
+    const pushCandidate = (
+      kind: 'character' | 'relationship' | 'story' | 'sideMission',
+      id: string,
+      worldPos: THREE.Vector3,
+      color: string
+    ) => {
+      proj.copy(worldPos).project(this.camera);
+      if (proj.z < -1 || proj.z > 1) return;
+      const sx = (proj.x * 0.5 + 0.5) * cw;
+      const sy = (-proj.y * 0.5 + 0.5) * ch;
+      const distPx = Math.hypot(sx - localX, sy - localY);
+      const camDist = this.camera.position.distanceTo(worldPos);
+      candidates.push({ kind, id, sx, sy, distPx, camDist, color });
+    };
+
+    if (this.characterLayer.visible) {
+      for (const [id, vis] of this.charVisuals.entries()) {
+        pushCandidate(
+          'character',
+          id,
+          vis.group.position,
+          `#${vis.baseColor.getHexString()}`
+        );
+      }
+    }
+    if (this.relationshipLayer.visible) {
+      for (const [id, vis] of this.relVisuals.entries()) {
+        pushCandidate(
+          'relationship',
+          id,
+          vis.midpoint,
+          `#${vis.baseColor.getHexString()}`
+        );
+      }
+    }
+    if (this.storyLayer.visible) {
+      for (const [id, vis] of this.storyNodeVisuals.entries()) {
+        pushCandidate(
+          'story',
+          id,
+          vis.group.position,
+          `#${vis.baseColor.getHexString()}`
+        );
+      }
+    }
+    if (this.sideMissionsLayer.visible) {
+      for (const [id, vis] of this.sideMissionVisuals.entries()) {
+        pushCandidate(
+          'sideMission',
+          id,
+          vis.group.position,
+          `#${vis.baseColor.getHexString()}`
+        );
+      }
+    }
+
+    const labelPad = 3;
+    const labelHit = this.visibleLabelBoxes.find(
+      (b) =>
+        localX >= b.l - labelPad &&
+        localX <= b.r + labelPad &&
+        localY >= b.t - labelPad &&
+        localY <= b.b + labelPad
+    );
+
+    const hasTightDifferentEntity = labelHit
+      ? candidates.some(
+          (c) =>
+            c.distPx <= 14 &&
+            !(c.kind === labelHit.kind && c.id === labelHit.id)
+        )
+      : false;
+
+    const projectSingle = (
+      kind: 'character' | 'relationship' | 'story' | 'sideMission',
+      id: string
+    ) => {
+      const worldPos = this.getEntityWorldPos(kind, id);
+      let screenX = localX;
+      let screenY = localY;
+      if (worldPos) {
+        proj.copy(worldPos).project(this.camera);
+        if (proj.z >= -1 && proj.z <= 1) {
+          screenX = (proj.x * 0.5 + 0.5) * cw;
+          screenY = (-proj.y * 0.5 + 0.5) * ch;
+        }
+      }
+      return {
+        kind,
+        id,
+        screenX,
+        screenY,
+        color: this.getEntityColor(kind, id),
+      };
+    };
+
+    if (!isTouch) {
+      if (directHit) {
+        return projectSingle(directHit.kind, directHit.id);
+      }
+      if (labelHit && !hasTightDifferentEntity) {
+        return projectSingle(labelHit.kind, labelHit.id);
+      }
+      let bestMouse: ScreenCandidate | null = null;
+      for (const c of candidates) {
+        if (c.distPx <= 14 && (!bestMouse || c.distPx < bestMouse.distPx)) {
+          bestMouse = c;
+        }
+      }
+      if (bestMouse) {
+        return {
+          kind: bestMouse.kind,
+          id: bestMouse.id,
+          screenX: bestMouse.sx,
+          screenY: bestMouse.sy,
+          color: bestMouse.color,
+        };
+      }
+      return null;
+    }
+
+    if (labelHit && !hasTightDifferentEntity) {
+      return projectSingle(labelHit.kind, labelHit.id);
+    }
+
+    let bestTouch: ScreenCandidate | null = null;
+    let bestScore = Infinity;
+
+    for (const c of candidates) {
+      const matchesDirect =
+        directHit?.kind === c.kind && directHit.id === c.id;
+      if (c.distPx > 44 && !matchesDirect) continue;
+
+      let score = c.distPx;
+      if (matchesDirect) score -= 7;
+      if (c.kind === 'relationship' && c.distPx <= 28) score -= 3.5;
+      if (this.isEntityHighlighted(c.kind, c.id)) score -= 4;
+      score += Math.min(c.camDist * 0.02, 6);
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestTouch = c;
+      }
+    }
+
+    if (bestTouch) {
+      return {
+        kind: bestTouch.kind,
+        id: bestTouch.id,
+        screenX: bestTouch.sx,
+        screenY: bestTouch.sy,
+        color: bestTouch.color,
+      };
+    }
+
+    return directHit ? projectSingle(directHit.kind, directHit.id) : null;
+  }
 
   private pickEntity(): {
     kind: 'character' | 'relationship' | 'story' | 'sideMission';
@@ -1413,24 +1787,25 @@ export class UniverseScene {
 
   private updateLabels(): void {
     this.labelsDirty = false;
+    this.visibleLabelBoxes = [];
     const w = this.viewportWidth;
     const h = this.viewportHeight;
     const hasSel = Boolean(this.currentHighlight?.hasSelection);
-    const drawerGuardX = this.currentSelection ? w - 412 : w - 16;
+    const mobile = this.isMobileLayout();
+    const drawerGuardX = !mobile && this.currentSelection ? w - 412 : w - 12;
+    const topGuardY = mobile ? 98 : 78;
+    const bottomGuardY = mobile
+      ? this.currentSelection
+        ? Math.round(h * 0.55)
+        : h - 62
+      : h - 22;
     const proj = this.tempProj;
-
-    interface LabelCandidate {
-      entry: LabelEntry;
-      x: number;
-      y: number;
-      priority: number;
-      width: number;
-      height: number;
-    }
 
     const candidates: LabelCandidate[] = [];
 
     const tryQueueLabel = (
+      kind: 'character' | 'relationship' | 'story' | 'sideMission',
+      id: string,
       entry: LabelEntry,
       worldPos: THREE.Vector3,
       yOffsetPx: number,
@@ -1459,14 +1834,23 @@ export class UniverseScene {
       if (
         x - estW * 0.5 < 12 ||
         x + estW * 0.5 > drawerGuardX ||
-        y - estH < 78 ||
-        y > h - 22
+        y - estH < topGuardY ||
+        y > bottomGuardY
       ) {
         this.setLabelHidden(entry);
         return;
       }
 
-      candidates.push({ entry, x, y, priority, width: estW, height: estH });
+      candidates.push({
+        kind,
+        id,
+        entry,
+        x,
+        y,
+        priority,
+        width: estW,
+        height: estH,
+      });
     };
 
     for (const [id, vis] of this.charVisuals.entries()) {
@@ -1484,7 +1868,16 @@ export class UniverseScene {
           : ['jason', 'lucia', 'tomas'].includes(id)
             ? 80
             : 40;
-      tryQueueLabel(vis.label, vis.group.position, -18, show, prio, isSelected);
+      tryQueueLabel(
+        'character',
+        id,
+        vis.label,
+        vis.group.position,
+        -18,
+        show,
+        prio,
+        isSelected
+      );
     }
 
     for (const [id, vis] of this.relVisuals.entries()) {
@@ -1493,7 +1886,16 @@ export class UniverseScene {
         this.currentSelection?.kind === 'relationship' &&
         this.currentSelection.id === id;
       const show = this.relationshipLayer.visible && (isSelected || isHovered);
-      tryQueueLabel(vis.label, vis.midpoint, -16, show, 110, isSelected);
+      tryQueueLabel(
+        'relationship',
+        id,
+        vis.label,
+        vis.midpoint,
+        -16,
+        show,
+        110,
+        isSelected
+      );
     }
 
     for (const [id, vis] of this.storyNodeVisuals.entries()) {
@@ -1519,6 +1921,8 @@ export class UniverseScene {
               ? 60
               : 55;
       tryQueueLabel(
+        'story',
+        id,
         vis.label,
         vis.group.position,
         -20,
@@ -1538,7 +1942,16 @@ export class UniverseScene {
         this.sideMissionsLayer.visible &&
         (isHovered || isSelected || !hasSel || isActive);
       const prio = isSelected || isHovered ? 108 : isActive && hasSel ? 72 : 35;
-      tryQueueLabel(vis.label, vis.group.position, -18, show, prio, isSelected);
+      tryQueueLabel(
+        'sideMission',
+        id,
+        vis.label,
+        vis.group.position,
+        -18,
+        show,
+        prio,
+        isSelected
+      );
     }
 
     candidates.sort((a, b) => b.priority - a.priority);
@@ -1559,6 +1972,14 @@ export class UniverseScene {
         this.setLabelHidden(c.entry);
       } else {
         placed.push(box);
+        this.visibleLabelBoxes.push({
+          kind: c.kind,
+          id: c.id,
+          l: c.x - c.width * 0.5,
+          r: c.x + c.width * 0.5,
+          t: c.y - c.height,
+          b: c.y,
+        });
         const tf = `translate3d(${c.x.toFixed(1)}px, ${c.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
         if (c.entry.lastTransform !== tf) {
           c.entry.el.style.transform = tf;
@@ -1663,6 +2084,7 @@ export class UniverseScene {
       }
 
       const hasSel = Boolean(this.currentHighlight?.hasSelection);
+      const cubeMobileScale = this.isMobileLayout() ? 1.2 : 1.0;
       for (const [id, vis] of this.relVisuals.entries()) {
         const isHovered = this.hoveredKey === `relationship:${id}`;
         const isSelected =
@@ -1672,11 +2094,13 @@ export class UniverseScene {
         vis.cubeGroup.rotation.x += dt * speed * 0.8;
         vis.cubeGroup.rotation.y += dt * speed;
         if (isHovered && !isSelected) {
-          vis.cubeGroup.scale.setScalar(1.42);
+          vis.cubeGroup.scale.setScalar(1.42 * cubeMobileScale);
         } else if (!isSelected) {
           const isActive =
             !hasSel || Boolean(this.currentHighlight?.activeRelationshipIds.has(id));
-          vis.cubeGroup.scale.setScalar(isActive ? (hasSel ? 1.24 : 1.0) : 0.75);
+          vis.cubeGroup.scale.setScalar(
+            (isActive ? (hasSel ? 1.24 : 1.0) : 0.75) * cubeMobileScale
+          );
         }
       }
     }

@@ -75,31 +75,51 @@ export const TopHud: React.FC<TopHudProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const mobileSearchBtnRef = useRef<HTMLButtonElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const t = UI_TEXT[lang];
 
   useEffect(() => {
-    const onMouseDown = (e: MouseEvent) => {
-      if (
-        menuWrapRef.current &&
-        !menuWrapRef.current.contains(e.target as Node)
-      ) {
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (menuWrapRef.current && !menuWrapRef.current.contains(target)) {
         setMenuOpen(false);
+      }
+      if (
+        searchWrapRef.current &&
+        !searchWrapRef.current.contains(target) &&
+        !mobileSearchBtnRef.current?.contains(target)
+      ) {
+        setMobileSearchOpen(false);
+        setFocused(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMenuOpen(false);
+        setMobileSearchOpen(false);
+        setFocused(false);
       }
     };
-    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
+
+  useEffect(() => {
+    if (mobileSearchOpen) {
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+      });
+    }
+  }, [mobileSearchOpen]);
 
   const searchEntries = useMemo<SearchEntry[]>(() => {
     const entries: SearchEntry[] = [];
@@ -222,10 +242,14 @@ export const TopHud: React.FC<TopHudProps> = ({
           </button>
         </div>
 
-        <div className="search-wrap">
+        <div
+          ref={searchWrapRef}
+          className={`search-wrap ${mobileSearchOpen ? 'is-mobile-open' : ''}`}
+        >
           <div className="search-input-box vice-glass">
             <Search size={14} color="#00f0ff" />
             <input
+              ref={searchInputRef}
               id="universe-search"
               name="universe-search"
               aria-label={t.searchAria}
@@ -256,18 +280,19 @@ export const TopHud: React.FC<TopHudProps> = ({
             )}
           </div>
 
-          {focused && filtered.length > 0 && (
+          {(focused || mobileSearchOpen) && filtered.length > 0 && (
             <div className="search-results vice-glass">
               {filtered.map((item) => (
                 <button
                   key={`${item.kind}:${item.id}`}
                   type="button"
                   className="search-item"
-                  onMouseDown={(e) => {
+                  onPointerDown={(e) => {
                     e.preventDefault();
                     onSelect({ kind: item.kind, id: item.id });
                     setQuery('');
                     setFocused(false);
+                    setMobileSearchOpen(false);
                   }}
                 >
                   <div style={{ minWidth: 0 }}>
@@ -309,17 +334,35 @@ export const TopHud: React.FC<TopHudProps> = ({
         </div>
       </div>
 
-      {/* Right-aligned Hamburger Menu */}
-      <div className="hamburger-wrap" ref={menuWrapRef}>
+      {/* Right-aligned Mobile Search & Hamburger Menu */}
+      <div className="hud-right-actions">
         <button
+          ref={mobileSearchBtnRef}
           type="button"
-          className={`hamburger-btn vice-glass ${menuOpen ? 'is-open' : ''}`}
-          aria-label={t.menuOpenAria}
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((v) => !v)}
+          className={`mobile-search-btn vice-glass ${mobileSearchOpen ? 'is-open' : ''}`}
+          aria-label={t.openSearchAria}
+          aria-expanded={mobileSearchOpen}
+          onClick={() => {
+            setMenuOpen(false);
+            setMobileSearchOpen((v) => !v);
+          }}
         >
-          {menuOpen ? <X size={18} /> : <Menu size={18} />}
+          {mobileSearchOpen ? <X size={17} /> : <Search size={17} />}
         </button>
+
+        <div className="hamburger-wrap" ref={menuWrapRef}>
+          <button
+            type="button"
+            className={`hamburger-btn vice-glass ${menuOpen ? 'is-open' : ''}`}
+            aria-label={t.menuOpenAria}
+            aria-expanded={menuOpen}
+            onClick={() => {
+              setMobileSearchOpen(false);
+              setMenuOpen((v) => !v);
+            }}
+          >
+            {menuOpen ? <X size={18} /> : <Menu size={18} />}
+          </button>
 
         {menuOpen && (
           <div className="hamburger-menu vice-glass" role="menu">
@@ -486,6 +529,7 @@ export const TopHud: React.FC<TopHudProps> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
     </header>
   );

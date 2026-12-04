@@ -208,6 +208,7 @@ export const App: React.FC = () => {
         highlight={activeHighlight}
         simulation={simulation}
         onSelect={handleSelect}
+        onFocusSelected={() => selection && sceneRef.current?.focusOnEntity(selection)}
         onClose={handleClear}
       />
 
@@ -219,6 +220,7 @@ export const App: React.FC = () => {
         qualityMode={qualityMode}
         onCycleQualityMode={handleCycleQualityMode}
         stats={sceneStats}
+        hiddenOnMobile={Boolean(selection)}
       />
 
       <HoverTooltip lang={lang} hovered={hovered} />
